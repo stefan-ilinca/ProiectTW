@@ -1,5 +1,5 @@
 // The fixed trigger values and their display data, in one place.
-// The values are the ones stored in db.json; labels, icons and descriptions are only for display.
+// The values must match TRIGGERS in backend/src/validation.js; labels, icons and descriptions are only for display.
 export const TRIGGERS = [
   {
     value: "webhook",

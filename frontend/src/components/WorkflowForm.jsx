@@ -35,13 +35,9 @@ export default function WorkflowForm({ onAdd }) {
     setError("");
     setSubmitting(true);
     try {
-      // New workflows start inactive until they are switched on from the list
-      await onAdd({
-        title: title.trim(),
-        trigger,
-        active: false,
-        createdAt: new Date().toISOString(),
-      });
+      // New workflows start inactive until they are switched on from the list.
+      // The server sets the id and the creation date.
+      await onAdd({ title: title.trim(), trigger, active: false });
       // Cleared only after the server confirmed the save
       setTitle("");
       setTrigger("webhook");

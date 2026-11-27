@@ -1,5 +1,5 @@
 // All HTTP requests live here; components never call fetch directly.
-// The address comes from the environment, with the local json-server as fallback.
+// The address comes from the environment, with the local Express API as fallback.
 export const API_URL = import.meta.env.VITE_API_URL ?? "http://localhost:3001";
 
 // Shared helper: sends JSON and throws if the response is not 2xx
@@ -10,7 +10,9 @@ async function request(path, options = {}) {
   });
   // fetch only rejects when the server cannot be reached, so 404 / 500 are checked here
   if (!res.ok) {
-    throw new Error(`Server error: ${res.status}`);
+    // The API answers with { error: "..." }; a body that is not JSON falls back to the status
+    const body = await res.json().catch(() => ({}));
+    throw new Error(body.error || `Server error: ${res.status}`);
   }
   // 204 No Content has no body
   return res.status === 204 ? null : res.json();

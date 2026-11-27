@@ -17,13 +17,12 @@ The following sample data will be used across all stages:
 3. Customer Data Sync — inactive — Manual
 ## How to run
 ```
-cd frontend
-npm install
-npm run api   # terminal 1, http://localhost:3001
-npm run dev   # terminal 2, http://localhost:5173
+cd backend && npm install && npm run dev    # terminal 1, http://localhost:3001
+cd frontend && npm install && npm run dev   # terminal 2, http://localhost:5173
 ```
 Then open the address printed by `npm run dev` (http://localhost:5173).
-The API address can be changed through `VITE_API_URL` (see `frontend/.env.example`).
+The API address can be changed through `VITE_API_URL` (see `frontend/.env.example`);
+the API port and the allowed origin through `PORT` and `CORS_ORIGIN` (see `backend/.env.example`).
 Node.js 20 or newer is required.
 The static mockup from Stages 1 and 2 is kept in `mockup/` and can still be opened directly in a browser.
 ## AI usage
@@ -37,6 +36,7 @@ The static mockup from Stages 1 and 2 is kept in `mockup/` and can still be open
 | Claude Code | Serving the data with json-server, loading it with useEffect, and the loading / error states for Stage 6 |
 | Claude Code | The controlled create form with validation, saving add / toggle / delete through the API, and the data-testid markers for Stage 7 |
 | Claude Code | React Router pages, the shared layout, the detail and 404 pages, and moving the styles to CSS Modules for Stage 8 |
+| Claude Code | The Express API with REST routes, server side validation, CORS and error handling, testing it with curl, and removing json-server for Stage 9 |
 Details for each stage are available in the `ai-log/` folder.
 ## Status
 - [x] Stage 1: static mockup
@@ -47,8 +47,8 @@ Details for each stage are available in the `ai-log/` folder.
 - [x] Stage 6: data from a mock API
 - [x] Stage 7: form and validation
 - [x] Stage 8: routing and detail page
-- [ ] Stage 9: own backend with Express
-- [ ] Stage 10+: database and authentication
+- [x] Stage 9: own backend with Express
+- [ ] Stage 10: MariaDB and full CRUD
 ## Stage 2: data logic in JavaScript
 The application data is moved into a JavaScript file, using an array of objects with unique IDs.
 The logic is kept separate from the HTML and CSS: it does not touch the DOM, it does not handle events, and it only prints results to the browser console.
@@ -111,6 +111,43 @@ and an about page, plus a 404 page. Component styles moved to CSS Modules.
 - Trigger values, labels, icons and descriptions moved to `src/constants.js`, shared by the form, the card and the detail page.
 - `App.css` became `index.css` and keeps only the color variables (light, system dark and button dark), base elements, panels, messages, buttons and badges. Every component and page with its own styles has a `.module.css` next to it.
 - On the deployed server, refreshing a detail URL needs a fallback to `index.html`; the Vite dev and preview servers already do this.
+## Stage 9: own backend
+json-server is gone. The API is an Express server in `backend/`, with REST
+routes, server side validation and CORS. Data is still kept in memory and
+resets on restart.
+
+    cd backend && npm install && npm run dev    # terminal 1, port 3001
+    cd frontend && npm install && npm run dev   # terminal 2, port 5173
+
+| Method | Route | Success | Errors |
+|---|---|---|---|
+| GET | `/workflows` | 200, the list | |
+| GET | `/workflows/:id` | 200, one workflow | 400 invalid id, 404 not found |
+| POST | `/workflows` | 201, the new workflow | 400 invalid data |
+| PATCH | `/workflows/:id` | 200, the updated workflow | 400, 404 |
+| DELETE | `/workflows/:id` | 204, no body | 400, 404 |
+| GET | `/health` | 200, `{ "status": "ok" }` | |
+
+- `src/server.js` only starts the server; `src/app.js` builds the app: `cors()` with the origin from `CORS_ORIGIN` (default `http://localhost:5173`), `express.json()`, `/health`, the `/workflows` router, a 404 for unknown routes and the central error handler with four parameters.
+- `src/routes/workflows.js` keeps the five sample workflows in an array. `findIndex` checks the id with `parseId` and answers 400 / 404 itself, so each route stays short. The server sets `id` and `createdAt`; the form no longer sends a date.
+- `src/validation.js` is the field allow list: only `title` (required, trimmed, at most 100 characters), `trigger` (`webhook`, `schedule`, `manual`, the same values as `frontend/src/constants.js`, default `webhook`) and `active` (boolean, default `false`) are kept. With `{ partial: true }` for PATCH, only the fields that were sent are checked; anything else, like `id` or `user_id`, is ignored.
+- Every error has the same shape, `{ "error": "..." }`. A body that is not valid JSON gives 400, and an error in the code gives 500 with "Internal server error".
+- In the frontend, `request` in `api.js` now throws the server's `error` text, so `/workflows/999` shows "Workflow not found" instead of "Server error: 404".
+- `frontend/db.json`, the `api` script and the `json-server` package were removed, and `package-lock.json` was updated with `npm install`.
+
+Testing without the browser (`-w` prints the status code):
+
+    curl -s -w '  => %{http_code}\n' http://localhost:3001/workflows
+    curl -s -w '  => %{http_code}\n' -X POST http://localhost:3001/workflows \
+      -H "Content-Type: application/json" \
+      -d '{"title":"From curl","trigger":"schedule"}'
+    curl -s -w '  => %{http_code}\n' -X POST http://localhost:3001/workflows \
+      -H "Content-Type: application/json" -d '{"title":""}'
+    curl -s -w '  => %{http_code}\n' -X PATCH http://localhost:3001/workflows/6 \
+      -H "Content-Type: application/json" -d '{"active":true}'
+    curl -s -w '  => %{http_code}\n' http://localhost:3001/workflows/999
+    curl -s -w '  => %{http_code}\n' -X DELETE http://localhost:3001/workflows/6
+
 ## Stage 1 checklist
 | ID | Requirement | Where | How to check |
 |---|---|---|---|
