@@ -1,73 +1,112 @@
 import { Router } from "express";
+import { pool } from "../db.js";
 import { parseId, validateWorkflow } from "../validation.js";
 
 const router = Router();
 
-// Stage 9: the data lives in memory and resets on restart (Stage 10 moves it to MariaDB)
-let workflows = [
-  { id: 1, title: "Lead Qualification", active: true, trigger: "webhook", createdAt: "2026-10-02T09:15:00.000Z" },
-  { id: 2, title: "Daily Sales Report", active: true, trigger: "schedule", createdAt: "2026-10-05T07:30:00.000Z" },
-  { id: 3, title: "Customer Data Sync", active: false, trigger: "manual", createdAt: "2026-10-09T13:45:00.000Z" },
-  { id: 4, title: "Weekly Invoice Reminder", active: true, trigger: "schedule", createdAt: "2026-10-14T08:00:00.000Z" },
-  { id: 5, title: "Support Ticket Escalation", active: false, trigger: "webhook", createdAt: "2026-10-20T16:20:00.000Z" },
-];
-let nextId = 6;
+// Stage 10: fixed demo user. In Stage 11 it is replaced by the id from the token.
+const DEMO_USER_ID = 1;
 
-// Checks :id and finds the workflow, or answers with 400 / 404 and returns -1
-function findIndex(req, res) {
+// JOIN with categories, so the response also holds the category name.
+// `trigger` is a reserved word, hence the backticks.
+const SELECT_WORKFLOW = `
+  SELECT w.id, w.title, w.active, w.\`trigger\`, w.category_id,
+         c.name AS category_name, w.created_at
+  FROM workflows w
+  LEFT JOIN categories c ON c.id = w.category_id
+`;
+
+// MariaDB returns BOOLEAN as 0 or 1
+function mapWorkflow(row) {
+  return { ...row, active: Boolean(row.active) };
+}
+
+async function getWorkflow(id, userId) {
+  const [rows] = await pool.query(
+    `${SELECT_WORKFLOW} WHERE w.id = ? AND w.user_id = ?`,
+    [id, userId]
+  );
+  return rows.length ? mapWorkflow(rows[0]) : null;
+}
+
+// Checks :id and loads the workflow, or answers with 400 / 404 and returns null
+async function loadWorkflow(req, res) {
   const id = parseId(req.params.id);
   if (!id) {
     res.status(400).json({ error: "Invalid id" });
-    return -1;
+    return null;
   }
-  const index = workflows.findIndex((w) => w.id === id);
-  if (index === -1) {
+  const workflow = await getWorkflow(id, DEMO_USER_ID);
+  if (!workflow) {
     res.status(404).json({ error: "Workflow not found" });
+    return null;
   }
-  return index;
+  return workflow;
 }
 
-// GET /workflows
-router.get("/", (req, res) => {
-  res.json(workflows);
+// GET /workflows (active first, then inactive; newest first within each group)
+router.get("/", async (req, res) => {
+  const [rows] = await pool.query(
+    `${SELECT_WORKFLOW} WHERE w.user_id = ? ORDER BY w.active DESC, w.created_at DESC, w.id DESC`,
+    [DEMO_USER_ID]
+  );
+  res.json(rows.map(mapWorkflow));
 });
 
 // GET /workflows/:id
-router.get("/:id", (req, res) => {
-  const index = findIndex(req, res);
-  if (index === -1) return;
-  res.json(workflows[index]);
+router.get("/:id", async (req, res) => {
+  const workflow = await loadWorkflow(req, res);
+  if (workflow) res.json(workflow);
 });
 
 // POST /workflows
-router.post("/", (req, res) => {
+router.post("/", async (req, res) => {
   const { errors, data } = validateWorkflow(req.body ?? {});
   if (errors.length > 0) {
     return res.status(400).json({ error: errors.join("; ") });
   }
-  // id and createdAt are set by the server, never taken from the client
-  const workflow = { id: nextId++, ...data, createdAt: new Date().toISOString() };
-  workflows.push(workflow);
-  res.status(201).json(workflow);
+  // The question marks keep the data outside the SQL text: no SQL injection
+  const [result] = await pool.query(
+    `INSERT INTO workflows (user_id, category_id, title, active, \`trigger\`)
+     VALUES (?, ?, ?, ?, ?)`,
+    [DEMO_USER_ID, data.category_id, data.title, data.active, data.trigger]
+  );
+  // id and created_at are set by the database; read back with the JOIN
+  res.status(201).json(await getWorkflow(result.insertId, DEMO_USER_ID));
 });
 
 // PATCH /workflows/:id (partial update)
-router.patch("/:id", (req, res) => {
-  const index = findIndex(req, res);
-  if (index === -1) return;
+router.patch("/:id", async (req, res) => {
+  const workflow = await loadWorkflow(req, res);
+  if (!workflow) return;
+
   const { errors, data } = validateWorkflow(req.body ?? {}, { partial: true });
   if (errors.length > 0) {
     return res.status(400).json({ error: errors.join("; ") });
   }
-  workflows[index] = { ...workflows[index], ...data };
-  res.json(workflows[index]);
+
+  // Only the keys accepted by validateWorkflow, never names sent by the client
+  const columns = Object.keys(data);
+  if (columns.length === 0) {
+    return res.status(400).json({ error: "Nothing to update" });
+  }
+
+  const set = columns.map((col) => `\`${col}\` = ?`).join(", ");
+  await pool.query(
+    `UPDATE workflows SET ${set} WHERE id = ? AND user_id = ?`,
+    [...columns.map((col) => data[col]), workflow.id, DEMO_USER_ID]
+  );
+  res.json(await getWorkflow(workflow.id, DEMO_USER_ID));
 });
 
 // DELETE /workflows/:id
-router.delete("/:id", (req, res) => {
-  const index = findIndex(req, res);
-  if (index === -1) return;
-  workflows.splice(index, 1);
+router.delete("/:id", async (req, res) => {
+  const workflow = await loadWorkflow(req, res);
+  if (!workflow) return;
+  await pool.query("DELETE FROM workflows WHERE id = ? AND user_id = ?", [
+    workflow.id,
+    DEMO_USER_ID,
+  ]);
   res.status(204).end();
 });
 

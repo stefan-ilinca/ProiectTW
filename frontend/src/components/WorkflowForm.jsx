@@ -3,12 +3,23 @@ import { TRIGGERS } from "../constants.js";
 import styles from "./WorkflowForm.module.css";
 
 const TITLE_MAX = 100;
+const EMPTY = { title: "", trigger: "webhook", category_id: null, active: false };
 
 // Controlled form: React state is the source of truth for every field.
-// The form only validates and reports the data through onAdd; it never calls fetch.
-export default function WorkflowForm({ onAdd }) {
-  const [title, setTitle] = useState("");
-  const [trigger, setTrigger] = useState("webhook");
+// Used both for creating (the list page) and for editing (the detail page):
+// it starts from `initial`, validates and reports the data through onSubmit; it never calls fetch.
+export default function WorkflowForm({
+  categories = [],
+  initial = EMPTY,
+  onSubmit,
+  submitLabel = "Create workflow",
+  resetAfterSave = true,
+  showStatus = false,
+}) {
+  const [title, setTitle] = useState(initial.title);
+  const [trigger, setTrigger] = useState(initial.trigger);
+  const [categoryId, setCategoryId] = useState(initial.category_id);
+  const [active, setActive] = useState(initial.active);
   const [error, setError] = useState("");
   const [submitting, setSubmitting] = useState(false);
 
@@ -35,12 +46,16 @@ export default function WorkflowForm({ onAdd }) {
     setError("");
     setSubmitting(true);
     try {
-      // New workflows start inactive until they are switched on from the list.
+      // New workflows start inactive (the checkbox is shown only when editing).
       // The server sets the id and the creation date.
-      await onAdd({ title: title.trim(), trigger, active: false });
+      await onSubmit({ title: title.trim(), trigger, category_id: categoryId, active });
       // Cleared only after the server confirmed the save
-      setTitle("");
-      setTrigger("webhook");
+      if (resetAfterSave) {
+        setTitle(EMPTY.title);
+        setTrigger(EMPTY.trigger);
+        setCategoryId(EMPTY.category_id);
+        setActive(EMPTY.active);
+      }
     } catch (err) {
       setError(err.message);
     } finally {
@@ -81,6 +96,35 @@ export default function WorkflowForm({ onAdd }) {
           ))}
         </select>
       </label>
+      <label>
+        Category
+        {/* select values are text; they are turned back into a number or null */}
+        <select
+          value={categoryId ?? ""}
+          onChange={(e) =>
+            setCategoryId(e.target.value === "" ? null : Number(e.target.value))
+          }
+          data-testid="form-category_id"
+        >
+          <option value="">No category</option>
+          {categories.map((c) => (
+            <option key={c.id} value={c.id}>
+              {c.name}
+            </option>
+          ))}
+        </select>
+      </label>
+      {showStatus && (
+        <label className={styles.checkbox}>
+          <input
+            type="checkbox"
+            checked={active}
+            onChange={(e) => setActive(e.target.checked)}
+            data-testid="form-active"
+          />
+          Active
+        </label>
+      )}
       {error && (
         <p className="error" role="alert" data-testid="form-error">
           {error}
@@ -92,7 +136,7 @@ export default function WorkflowForm({ onAdd }) {
         disabled={submitting}
         data-testid="form-submit"
       >
-        {submitting ? "Saving..." : "Create workflow"}
+        {submitting ? "Saving..." : submitLabel}
       </button>
     </form>
   );

@@ -119,3 +119,13 @@
         justify-content: space-between;
     }
 }
+/* Stage 10: the category label, next to the trigger badge */
+.category {
+    display: inline-block;
+    margin-left: 6px;
+    padding: 1px 8px;
+    color: var(--muted);
+    border: 1px solid var(--border);
+    border-radius: 999px;
+    font-size: 0.75rem;
+}

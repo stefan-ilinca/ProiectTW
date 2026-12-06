@@ -17,13 +17,15 @@ The following sample data will be used across all stages:
 3. Customer Data Sync — inactive — Manual
 ## How to run
 ```
-cd backend && npm install && npm run dev    # terminal 1, http://localhost:3001
-cd frontend && npm install && npm run dev   # terminal 2, http://localhost:5173
+cp .env.example .env && docker compose up -d                       # MariaDB in Docker, port 3306
+cd backend && cp .env.example .env && npm install && npm run dev   # terminal 1, http://localhost:3001
+cd frontend && npm install && npm run dev                          # terminal 2, http://localhost:5173
 ```
+Set the same `DB_PASSWORD` in both `.env` files before the first `docker compose up -d`.
 Then open the address printed by `npm run dev` (http://localhost:5173).
 The API address can be changed through `VITE_API_URL` (see `frontend/.env.example`);
 the API port and the allowed origin through `PORT` and `CORS_ORIGIN` (see `backend/.env.example`).
-Node.js 20 or newer is required.
+Node.js 20.19 or newer (Vite 8) and Docker are required.
 The static mockup from Stages 1 and 2 is kept in `mockup/` and can still be opened directly in a browser.
 ## AI usage
 | Tool | Used for |
@@ -37,6 +39,7 @@ The static mockup from Stages 1 and 2 is kept in `mockup/` and can still be open
 | Claude Code | The controlled create form with validation, saving add / toggle / delete through the API, and the data-testid markers for Stage 7 |
 | Claude Code | React Router pages, the shared layout, the detail and 404 pages, and moving the styles to CSS Modules for Stage 8 |
 | Claude Code | The Express API with REST routes, server side validation, CORS and error handling, testing it with curl, and removing json-server for Stage 9 |
+| Claude Code | MariaDB in Docker Compose, the schema with three tables, the connection pool, parameterized queries with a JOIN, and editing on the detail page for Stage 10 |
 Details for each stage are available in the `ai-log/` folder.
 ## Status
 - [x] Stage 1: static mockup
@@ -48,7 +51,8 @@ Details for each stage are available in the `ai-log/` folder.
 - [x] Stage 7: form and validation
 - [x] Stage 8: routing and detail page
 - [x] Stage 9: own backend with Express
-- [ ] Stage 10: MariaDB and full CRUD
+- [x] Stage 10: MariaDB and full CRUD
+- [ ] Stage 11: authentication with JWT
 ## Stage 2: data logic in JavaScript
 The application data is moved into a JavaScript file, using an array of objects with unique IDs.
 The logic is kept separate from the HTML and CSS: it does not touch the DOM, it does not handle events, and it only prints results to the browser console.
@@ -148,6 +152,52 @@ Testing without the browser (`-w` prints the status code):
     curl -s -w '  => %{http_code}\n' http://localhost:3001/workflows/999
     curl -s -w '  => %{http_code}\n' -X DELETE http://localhost:3001/workflows/6
 
+## Stage 10: MariaDB and full CRUD
+MariaDB runs in Docker. Data lives in three tables, with foreign keys,
+parameterized queries and a JOIN that brings the category name with every
+workflow. Editing is done on the detail page.
+
+    cp .env.example .env                 # then change the passwords
+    docker compose up -d                 # starts the database, runs database/schema.sql on the first start
+    cd backend && cp .env.example .env   # same DB_USER, DB_PASSWORD, DB_NAME, DB_PORT
+    npm install && npm run dev           # "Connected to MariaDB", then "API running..."
+
+| Command | What it does |
+|---|---|
+| `docker compose up -d` | starts the database in the background |
+| `docker compose ps` | shows whether it runs and is healthy |
+| `docker compose logs -f db` | follows the database log |
+| `docker compose down` | stops the container, keeps the data |
+| `docker compose down -v` | stops it and deletes the data, so `schema.sql` runs again |
+
+- `docker-compose.yml` uses `mariadb:11.4`, creates the `flowforge` database and the `flowforge` user from `.env` (the app never uses `root`), keeps the data in the `db_data` volume, mounts `database/schema.sql` into `/docker-entrypoint-initdb.d` and has a healthcheck. Only `.env.example` is committed; the root `.gitignore` ignores `.env`, `node_modules` and `dist`.
+- `database/schema.sql` starts with `SET NAMES utf8mb4` and creates `users`, `categories` (Marketing, Development, Operations) and `workflows`. `workflows.user_id` uses `ON DELETE CASCADE`, `workflows.category_id` is nullable with `ON DELETE SET NULL`, `active` is a `BOOLEAN` and `trigger` an `ENUM('webhook', 'schedule', 'manual')`, the same values as `validation.js` and `constants.js`. `trigger` is a reserved word in MariaDB, so it is always written between backticks. The five sample workflows and a demo user (id 1, no real password until Stage 11) are inserted; Support Ticket Escalation has no category.
+- `backend/src/db.js` creates a `mysql2/promise` pool from `backend/.env` (`timezone: "Z"`, so dates come back in UTC). `server.js` loads `dotenv/config` and runs `SELECT 1` before `listen`; when the database is down it prints the reason and exits.
+- `routes/workflows.js` keeps the same routes, now `async`. Every query uses `?` placeholders and `AND user_id = ?` with the fixed `DEMO_USER_ID` (replaced by the token in Stage 11). `SELECT_WORKFLOW` is a `LEFT JOIN` with `categories`, used for the list, the detail and the answer after `INSERT` / `UPDATE`, so the response always holds `category_name`. `mapWorkflow` turns `active` from 0 / 1 into a boolean, and the creation date is returned as `created_at`. PATCH builds `SET` only from the keys accepted by `validateWorkflow`; the values stay parameters. The list is ordered by the server: active workflows first, then inactive ones, newest first.
+- `routes/categories.js` serves `GET /categories`. `validation.js` accepts `category_id` (positive integer or `null`); an id that does not exist is caught by the foreign key and `app.js` turns `ER_NO_REFERENCED_ROW_2` into 400 "Category not found".
+- In the frontend, `api.js` has `fetchCategories`. `WorkflowForm` takes `categories`, `initial`, `onSubmit`, `submitLabel`, `resetAfterSave` and `showStatus`, so the same form creates and edits; it gained a category select (`form-category_id`) and, when editing, the Active checkbox (`form-active`). The list and the detail page load workflows and categories with `Promise.all`. The card shows the category next to the trigger badge, new workflows go to the top of the list, and the detail page reads the date from `created_at`.
+- The detail page shows the category and has Edit (`detail-edit`) and Delete (`detail-delete`, with `confirm`). Edit swaps the details for the form with the current values; Save sends PATCH, Cancel goes back without sending anything, and Delete returns to the list.
+- `tw.json` has `"category_id": 1` in the sample and `"categories": "categories"`.
+
+| Method | Route | Success | Errors |
+|---|---|---|---|
+| GET | `/workflows` | 200, the list with `category_name` | |
+| GET | `/workflows/:id` | 200, one workflow | 400 invalid id, 404 not found |
+| POST | `/workflows` | 201, the new workflow | 400 invalid data or unknown category |
+| PATCH | `/workflows/:id` | 200, the updated workflow | 400, 404 |
+| DELETE | `/workflows/:id` | 204, no body | 400, 404 |
+| GET | `/categories` | 200, `[{ id, name }]` | |
+
+Checking the two protections and the data in the container (`-p` asks for `DB_PASSWORD` from `.env`):
+
+    curl -s -w '  => %{http_code}\n' -X POST http://localhost:3001/workflows \
+      -H "Content-Type: application/json" -d '{"title":"Lab","category_id":99}'
+    curl -s -w '  => %{http_code}\n' -X POST http://localhost:3001/workflows \
+      -H "Content-Type: application/json" -d "{\"title\":\"x'); DROP TABLE workflows; --\"}"
+    docker compose exec db mariadb -u flowforge -p flowforge -t \
+      -e 'SELECT w.id, w.title, w.active, c.name AS category FROM workflows w LEFT JOIN categories c ON c.id = w.category_id'
+
+The first answers 400 "Category not found", the second 201 with the title saved as plain text, and the table is still there.
 ## Stage 1 checklist
 | ID | Requirement | Where | How to check |
 |---|---|---|---|

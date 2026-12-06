@@ -41,6 +41,9 @@ export default function WorkflowCard({ workflow, onToggle, onDelete }) {
             <span className={`badge badge-${workflow.trigger}`}>
               {trigger.label}
             </span>
+            {workflow.category_name && (
+              <span className={styles.category}>{workflow.category_name}</span>
+            )}
           </div>
         </div>
       </div>

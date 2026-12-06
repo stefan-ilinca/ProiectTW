@@ -2,5 +2,6 @@
   "resource": "workflows",
   "title": "title",
   "done": "active",
-  "sample": { "trigger": "schedule" }
+  "sample": { "trigger": "schedule", "category_id": 1 },
+  "categories": "categories"
 }

@@ -4,15 +4,17 @@ import WorkflowForm from "../components/WorkflowForm.jsx";
 import {
   createWorkflow,
   deleteWorkflow,
+  fetchCategories,
   fetchWorkflows,
   updateWorkflow,
 } from "../api.js";
 import styles from "./WorkflowsPage.module.css";
 
-// Main page: the create form and the list (the Stage 7 App, moved unchanged)
+// Main page: the create form and the list; the categories are loaded for the form's select
 export default function WorkflowsPage() {
   // The data comes from the API, so the list starts empty
   const [workflows, setWorkflows] = useState([]);
+  const [categories, setCategories] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
 
@@ -22,8 +24,15 @@ export default function WorkflowsPage() {
 
     async function load() {
       try {
-        const data = await fetchWorkflows();
-        if (!ignore) setWorkflows(data);
+        // the two requests start at the same time
+        const [workflowData, categoryData] = await Promise.all([
+          fetchWorkflows(),
+          fetchCategories(),
+        ]);
+        if (!ignore) {
+          setWorkflows(workflowData);
+          setCategories(categoryData);
+        }
       } catch (err) {
         if (!ignore) setError(err.message);
       } finally {
@@ -41,7 +50,7 @@ export default function WorkflowsPage() {
   // No try here: the error goes back to the form, which shows it next to the fields.
   async function handleAdd(workflow) {
     const created = await createWorkflow(workflow); // the server returns it with an id
-    setWorkflows((prev) => [...prev, created]);
+    setWorkflows((prev) => [created, ...prev]); // newest first, the server orders the list on the next load
   }
 
   async function handleToggle(id) {
@@ -77,7 +86,7 @@ export default function WorkflowsPage() {
             Create a new automation and choose how it will be triggered.
           </p>
         </div>
-        <WorkflowForm onAdd={handleAdd} />
+        <WorkflowForm categories={categories} onSubmit={handleAdd} />
       </section>
       <section className="panel">
         <div className={`section-header ${styles.heading}`}>
@@ -97,7 +106,7 @@ export default function WorkflowsPage() {
         )}
         {error && (
           <p className="error" role="alert" data-testid="error">
-            Request failed: {error}. Is <code>npm run api</code> running?
+            Request failed: {error}. Are the database (<code>docker compose up -d</code>) and the API (<code>npm run dev</code> in <code>backend/</code>) running?
           </p>
         )}
         {/* No !error here: if a toggle fails, the list stays under the message */}

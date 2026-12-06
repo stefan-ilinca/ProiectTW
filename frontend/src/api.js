@@ -43,3 +43,7 @@ export function updateWorkflow(id, changes) {
 export function deleteWorkflow(id) {
   return request(`/workflows/${id}`, { method: "DELETE" });
 }
+
+export function fetchCategories() {
+  return request("/categories");
+}

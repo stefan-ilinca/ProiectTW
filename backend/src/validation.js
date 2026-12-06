@@ -1,12 +1,13 @@
 // Server side validation: data from the client is never trusted.
-// The values must match TRIGGERS in frontend/src/constants.js.
+// The values must match TRIGGERS in frontend/src/constants.js and the ENUM in database/schema.sql.
 export const TRIGGERS = ["webhook", "schedule", "manual"];
 const TITLE_MAX = 100;
 const DEFAULT_TRIGGER = "webhook";
 
 // partial = true for PATCH (only the fields that were sent are checked).
 // Returns the error list and `data`, which holds only the known fields, already cleaned;
-// anything else in the body (id, createdAt, user_id...) is ignored.
+// anything else in the body (id, created_at, user_id...) is ignored.
+// The keys of `data` are also the column names used by PATCH.
 export function validateWorkflow(body, { partial = false } = {}) {
   const errors = [];
   const data = {};
@@ -38,6 +39,17 @@ export function validateWorkflow(body, { partial = false } = {}) {
     }
   } else if (!partial) {
     data.active = false; // new workflows start inactive
+  }
+
+  // null or missing means no category; whether the id exists is checked by the
+  // foreign key in the database (ER_NO_REFERENCED_ROW_2, turned into 400 in app.js)
+  if (!partial || body.category_id !== undefined) {
+    const c = body.category_id ?? null;
+    if (c !== null && (!Number.isInteger(c) || c <= 0)) {
+      errors.push("category_id must be a valid id or null");
+    } else {
+      data.category_id = c;
+    }
   }
 
   return { errors, data };

@@ -29,3 +29,23 @@
     color: var(--muted);
     font-size: 0.85rem;
 }
+/* Stage 10: the buttons under the details and the cancel button */
+.actions {
+    display: flex;
+    gap: 10px;
+    margin-top: 20px;
+}
+.cancel {
+    margin-top: 10px;
+    width: 100%;
+    padding: 10px 14px;
+    color: var(--text);
+    background: transparent;
+    border: 1px solid var(--border);
+    border-radius: 4px;
+    font: inherit;
+    cursor: pointer;
+}
+.cancel:hover {
+    background: var(--accent-soft);
+}
