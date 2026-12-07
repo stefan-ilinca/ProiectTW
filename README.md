@@ -21,7 +21,9 @@ cp .env.example .env && docker compose up -d                       # MariaDB in 
 cd backend && cp .env.example .env && npm install && npm run dev   # terminal 1, http://localhost:3001
 cd frontend && npm install && npm run dev                          # terminal 2, http://localhost:5173
 ```
-Set the same `DB_PASSWORD` in both `.env` files before the first `docker compose up -d`.
+Set the same `DB_PASSWORD` in both `.env` files before the first `docker compose up -d`,
+and put your own random `JWT_SECRET` in `backend/.env` (the command is in `backend/.env.example`).
+Demo accounts: `ana@flowforge.local` and `bogdan@flowforge.local`, password `password123`.
 Then open the address printed by `npm run dev` (http://localhost:5173).
 The API address can be changed through `VITE_API_URL` (see `frontend/.env.example`);
 the API port and the allowed origin through `PORT` and `CORS_ORIGIN` (see `backend/.env.example`).
@@ -40,6 +42,7 @@ The static mockup from Stages 1 and 2 is kept in `mockup/` and can still be open
 | Claude Code | React Router pages, the shared layout, the detail and 404 pages, and moving the styles to CSS Modules for Stage 8 |
 | Claude Code | The Express API with REST routes, server side validation, CORS and error handling, testing it with curl, and removing json-server for Stage 9 |
 | Claude Code | MariaDB in Docker Compose, the schema with three tables, the connection pool, parameterized queries with a JOIN, and editing on the detail page for Stage 10 |
+| Claude Code | Register and login with bcrypt and JWT, the auth middleware, the ownership rule on every query, and the auth context, private routes and login / register pages for Stage 11 |
 Details for each stage are available in the `ai-log/` folder.
 ## Status
 - [x] Stage 1: static mockup
@@ -52,7 +55,8 @@ Details for each stage are available in the `ai-log/` folder.
 - [x] Stage 8: routing and detail page
 - [x] Stage 9: own backend with Express
 - [x] Stage 10: MariaDB and full CRUD
-- [ ] Stage 11: authentication with JWT
+- [x] Stage 11: authentication with JWT
+- [ ] Stage 12: Docker Compose
 ## Stage 2: data logic in JavaScript
 The application data is moved into a JavaScript file, using an array of objects with unique IDs.
 The logic is kept separate from the HTML and CSS: it does not touch the DOM, it does not handle events, and it only prints results to the browser console.
@@ -198,6 +202,46 @@ Checking the two protections and the data in the container (`-p` asks for `DB_PA
       -e 'SELECT w.id, w.title, w.active, c.name AS category FROM workflows w LEFT JOIN categories c ON c.id = w.category_id'
 
 The first answers 400 "Category not found", the second 201 with the title saved as plain text, and the table is still there.
+## Stage 11: authentication
+Register and login with hashed passwords and JWT. Every workflow belongs to a
+user, and the user id always comes from the token, never from the request
+body. Demo accounts: ana@flowforge.local and bogdan@flowforge.local,
+password password123.
+
+    cd backend && npm install                      # bcryptjs and jsonwebtoken
+    node -e "console.log(require('crypto').randomBytes(48).toString('hex'))"
+    # put the result in backend/.env as JWT_SECRET (see backend/.env.example)
+    docker compose down -v && docker compose up -d # schema.sql runs again, with the two demo users
+    npm run dev
+
+- `backend/.env.example` has `JWT_SECRET` and `JWT_EXPIRES_IN=2h`. The value in the example is public, so it is only a placeholder. `server.js` refuses to start when `JWT_SECRET` is missing or shorter than 32 characters, instead of falling back to a secret that is easy to guess.
+- `database/schema.sql` replaces the Stage 10 demo user with Ana Demo and Bogdan Demo, both with the bcrypt hash of `password123` (cost 10). Ana owns the three sample workflows from the README, Bogdan the other two, so the separation can be seen right away.
+- `routes/auth.js`: `POST /auth/register` checks the name, the email and a password of at least 8 characters, saves `bcrypt.hash(password, 10)` and answers 201 with `{ token, user }`; an email that is already used is `ER_DUP_ENTRY`, turned into 409. `POST /auth/login` compares with `bcrypt.compare` and answers 401 "Wrong email or password" both for a wrong password and for an unknown email, so nobody can find out which accounts exist. `GET /auth/me` returns the current user. `publicUser` keeps the hash out of every response, and the token holds only `sub` (the user id) and `email`, since anyone can read its content. Emails are saved in lower case. The request fields are `nume`, `email` and `parola`, the names fixed by the course guide for every project.
+- `middleware/auth.js`: `requireAuth` reads `Authorization: Bearer <token>`, checks the signature with `jwt.verify` and sets `req.user`; a missing, malformed, forged or expired token gets 401. In `app.js` it sits in front of the whole `/workflows` router; `/auth`, `/categories` and `/health` stay public.
+- `routes/workflows.js`: `DEMO_USER_ID` is gone and every query uses `req.user.id`, in the list, `loadWorkflow`, `INSERT`, `UPDATE` and `DELETE`. Nothing reads `user_id` from the body or the query string; `validateWorkflow` drops it with every other unknown field. Another user's workflow answers 404, the same as an id that does not exist, not 403, so its existence is not confirmed.
+- Frontend: `api.js` keeps the token in `localStorage` (`flowforge_token`), adds the header in `request()` and, on a 401 from a protected route, calls the logout handler registered by `AuthProvider`. `auth/AuthContext.jsx` holds `user`, `checking`, `login`, `register` and `logout`; on start, a saved token is checked with `/auth/me`, so a refresh keeps the session and an expired token simply logs the user out. `auth/ProtectedRoute.jsx` wraps `/` and `/workflows/:id` and sends visitors to `/login`, remembering the page they asked for in `state.from`; after logging in they land there. `/about`, `/login` and `/register` stay public.
+- `LoginPage` (`login-email`, `login-password`, `login-submit`, `login-error`) and `RegisterPage` (name, email, password and confirmation, `register-*`) are controlled forms that show the server's messages, for example the 409. The header shows the user's name (`user-name`) and Log out (`logout`) for a logged in user, and Log in / Sign up for a visitor; Workflows is shown only after login.
+
+| Method | Route | Success | Errors |
+|---|---|---|---|
+| POST | `/auth/register` | 201, `{ token, user }` | 400 invalid data, 409 email already used |
+| POST | `/auth/login` | 200, `{ token, user }` | 401 wrong email or password |
+| GET | `/auth/me` | 200, `{ id, name, email }` | 401 |
+| any | `/workflows...` | as in Stage 10, only the user's own workflows | 401 without a valid token, 404 for another user's workflow |
+
+Checking the ownership rule with curl:
+
+    TOKEN=$(curl -s -X POST localhost:3001/auth/login -H "Content-Type: application/json" \
+      -d '{"email":"ana@flowforge.local","parola":"password123"}' \
+      | node -pe "JSON.parse(require('fs').readFileSync(0)).token")
+    curl -s -w '  => %{http_code}\n' localhost:3001/workflows                                  # 401
+    curl -s -w '  => %{http_code}\n' -H "Authorization: Bearer $TOKEN" localhost:3001/workflows    # Ana's three workflows
+    curl -s -w '  => %{http_code}\n' -H "Authorization: Bearer $TOKEN" localhost:3001/workflows/4  # Bogdan's: 404
+    curl -s -w '  => %{http_code}\n' -X DELETE -H "Authorization: Bearer $TOKEN" localhost:3001/workflows/4  # 404
+    echo $TOKEN | cut -d. -f2 | base64 -d 2>/dev/null; echo                                      # sub, email, iat, exp
+    docker compose exec db mariadb -u flowforge -p flowforge -t -e "SELECT id, email, password_hash FROM users"
+
+The passwords appear only as hashes that start with `$2b$10$`.
 ## Stage 1 checklist
 | ID | Requirement | Where | How to check |
 |---|---|---|---|

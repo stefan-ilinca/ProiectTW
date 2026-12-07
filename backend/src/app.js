@@ -2,6 +2,8 @@ import express from "express";
 import cors from "cors";
 import workflowsRouter from "./routes/workflows.js";
 import categoriesRouter from "./routes/categories.js";
+import authRouter from "./routes/auth.js";
+import { requireAuth } from "./middleware/auth.js";
 
 const app = express();
 
@@ -16,7 +18,9 @@ app.get("/health", (req, res) => {
   res.json({ status: "ok" });
 });
 
-app.use("/workflows", workflowsRouter);
+app.use("/auth", authRouter);
+// Everything under /workflows needs a valid token
+app.use("/workflows", requireAuth, workflowsRouter);
 app.use("/categories", categoriesRouter);
 
 // Unknown route

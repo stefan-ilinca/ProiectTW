@@ -1,4 +1,4 @@
--- FlowForge schema, Stage 10
+-- FlowForge schema, Stage 11
 -- Runs automatically on the first start of the MariaDB container
 -- (mounted in /docker-entrypoint-initdb.d by docker-compose.yml)
 
@@ -50,14 +50,19 @@ INSERT INTO categories (id, name) VALUES
   (2, 'Development'),
   (3, 'Operations');
 
--- Stage 10: demo user; authentication comes in Stage 11 (the password is not used yet)
-INSERT INTO users (id, name, email, password_hash)
-VALUES (1, 'Demo User', 'demo@flowforge.local', 'not-set-until-s11');
+-- Demo users, the password for both is password123 (bcrypt hash, cost 10)
+INSERT INTO users (id, name, email, password_hash) VALUES
+  (1, 'Ana Demo', 'ana@flowforge.local',
+   '$2b$10$An8ZNFRjPHiM.h77XCAAq.46jg4OmUCWBegH6UkH5nq21/ZnfOjt2'),
+  (2, 'Bogdan Demo', 'bogdan@flowforge.local',
+   '$2b$10$An8ZNFRjPHiM.h77XCAAq.46jg4OmUCWBegH6UkH5nq21/ZnfOjt2');
 
--- The sample workflows from the README; the last one has no category
+-- Different workflows for each user, so the separation of data can be seen.
+-- Ana has the three sample workflows from the README, Bogdan the other two;
+-- Support Ticket Escalation has no category, to show the LEFT JOIN
 INSERT INTO workflows (user_id, category_id, title, active, `trigger`, created_at) VALUES
   (1, 1, 'Lead Qualification', TRUE, 'webhook', '2026-10-02 09:15:00'),
   (1, 1, 'Daily Sales Report', TRUE, 'schedule', '2026-10-05 07:30:00'),
   (1, 2, 'Customer Data Sync', FALSE, 'manual', '2026-10-09 13:45:00'),
-  (1, 3, 'Weekly Invoice Reminder', TRUE, 'schedule', '2026-10-14 08:00:00'),
-  (1, NULL, 'Support Ticket Escalation', FALSE, 'webhook', '2026-10-20 16:20:00');
+  (2, 3, 'Weekly Invoice Reminder', TRUE, 'schedule', '2026-10-14 08:00:00'),
+  (2, NULL, 'Support Ticket Escalation', FALSE, 'webhook', '2026-10-20 16:20:00');

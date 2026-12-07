@@ -4,8 +4,8 @@ import { parseId, validateWorkflow } from "../validation.js";
 
 const router = Router();
 
-// Stage 10: fixed demo user. In Stage 11 it is replaced by the id from the token.
-const DEMO_USER_ID = 1;
+// Ownership rule: every query filters by req.user.id,
+// that is by the id from the token, never by a user_id sent by the client.
 
 // JOIN with categories, so the response also holds the category name.
 // `trigger` is a reserved word, hence the backticks.
@@ -36,7 +36,7 @@ async function loadWorkflow(req, res) {
     res.status(400).json({ error: "Invalid id" });
     return null;
   }
-  const workflow = await getWorkflow(id, DEMO_USER_ID);
+  const workflow = await getWorkflow(id, req.user.id);
   if (!workflow) {
     res.status(404).json({ error: "Workflow not found" });
     return null;
@@ -48,7 +48,7 @@ async function loadWorkflow(req, res) {
 router.get("/", async (req, res) => {
   const [rows] = await pool.query(
     `${SELECT_WORKFLOW} WHERE w.user_id = ? ORDER BY w.active DESC, w.created_at DESC, w.id DESC`,
-    [DEMO_USER_ID]
+    [req.user.id]
   );
   res.json(rows.map(mapWorkflow));
 });
@@ -69,10 +69,10 @@ router.post("/", async (req, res) => {
   const [result] = await pool.query(
     `INSERT INTO workflows (user_id, category_id, title, active, \`trigger\`)
      VALUES (?, ?, ?, ?, ?)`,
-    [DEMO_USER_ID, data.category_id, data.title, data.active, data.trigger]
+    [req.user.id, data.category_id, data.title, data.active, data.trigger]
   );
   // id and created_at are set by the database; read back with the JOIN
-  res.status(201).json(await getWorkflow(result.insertId, DEMO_USER_ID));
+  res.status(201).json(await getWorkflow(result.insertId, req.user.id));
 });
 
 // PATCH /workflows/:id (partial update)
@@ -94,9 +94,9 @@ router.patch("/:id", async (req, res) => {
   const set = columns.map((col) => `\`${col}\` = ?`).join(", ");
   await pool.query(
     `UPDATE workflows SET ${set} WHERE id = ? AND user_id = ?`,
-    [...columns.map((col) => data[col]), workflow.id, DEMO_USER_ID]
+    [...columns.map((col) => data[col]), workflow.id, req.user.id]
   );
-  res.json(await getWorkflow(workflow.id, DEMO_USER_ID));
+  res.json(await getWorkflow(workflow.id, req.user.id));
 });
 
 // DELETE /workflows/:id
@@ -105,7 +105,7 @@ router.delete("/:id", async (req, res) => {
   if (!workflow) return;
   await pool.query("DELETE FROM workflows WHERE id = ? AND user_id = ?", [
     workflow.id,
-    DEMO_USER_ID,
+    req.user.id,
   ]);
   res.status(204).end();
 });
